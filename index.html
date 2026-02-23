@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Shark Hunter: Evolution</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0c4a6e;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #7dd3fc 0%, #0ea5e9 40%, #0c4a6e 100%);
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            width: calc(100% - 40px);
+            display: flex;
+            justify-content: space-between;
+            color: white;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            padding: 0 20px;
+        }
+        .growth-container {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 200px;
+            height: 10px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 5px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.3);
+        }
+        #growth-bar {
+            width: 0%;
+            height: 100%;
+            background: #bef264;
+            transition: width 0.3s;
+        }
+        #menu, #game-over {
+            position: absolute;
+            background: rgba(15, 23, 42, 0.9);
+            padding: 2.5rem;
+            border-radius: 1.5rem;
+            text-align: center;
+            color: white;
+            border: 2px solid #38bdf8;
+            backdrop-filter: blur(10px);
+            z-index: 10;
+        }
+        .hidden { display: none; }
+        .btn {
+            background: #0ea5e9;
+            color: white;
+            padding: 12px 30px;
+            border-radius: 9999px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 1.5rem;
+            display: inline-block;
+            transition: all 0.2s;
+            box-shadow: 0 4px 14px rgba(14, 165, 233, 0.4);
+        }
+        .btn:hover { background: #38bdf8; transform: translateY(-2px); }
+        .challenge-notif {
+            position: absolute;
+            top: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #f87171;
+            font-weight: bold;
+            font-size: 1.2rem;
+            opacity: 0;
+            transition: opacity 0.5s;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="ui-overlay">
+        <div class="flex flex-col">
+            <div class="text-2xl font-bold">Score: <span id="scoreDisplay">0</span></div>
+            <div class="text-sm text-sky-200">Level: <span id="levelDisplay">1</span></div>
+        </div>
+        <div class="text-2xl font-bold text-right">Best: <span id="highScoreDisplay">0</span></div>
+    </div>
+
+    <div id="challenge-msg" class="challenge-notif">DANGER LEVEL INCREASED!</div>
+
+    <div class="growth-container">
+        <div id="growth-bar"></div>
+        <div class="absolute inset-0 flex items-center justify-center text-[8px] uppercase tracking-widest font-bold">Growth</div>
+    </div>
+
+    <div id="menu">
+        <h1 class="text-5xl font-black mb-4 text-sky-300">SHARK EVOLUTION</h1>
+        <p class="mb-4 text-lg">Eat to grow larger. Bigger shark = higher score!</p>
+        <div class="flex justify-center gap-4 mb-6 text-sm">
+            <span>🐟 +1</span>
+            <span>🐠 +3</span>
+            <span>🐡 +5</span>
+        </div>
+        <div class="btn" onclick="startGame()">Begin the Hunt</div>
+    </div>
+
+    <div id="game-over" class="hidden">
+        <h2 class="text-4xl font-bold mb-2">Extinct!</h2>
+        <p class="text-xl mb-4">Final Score: <span id="finalScore">0</span></p>
+        <p id="growthStatus" class="text-sky-400 mb-4 italic"></p>
+        <div class="btn" onclick="startGame()">Evolve Again</div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const levelDisplay = document.getElementById('levelDisplay');
+    const highScoreDisplay = document.getElementById('highScoreDisplay');
+    const finalScore = document.getElementById('finalScore');
+    const menu = document.getElementById('menu');
+    const gameOverScreen = document.getElementById('game-over');
+    const growthBar = document.getElementById('growth-bar');
+    const challengeMsg = document.getElementById('challenge-msg');
+
+    let gameActive = false;
+    let score = 0;
+    let level = 1;
+    let highScore = localStorage.getItem('sharkHighScore') || 0;
+    highScoreDisplay.innerText = highScore;
+    let animationId;
+
+    // Audio Context
+    let audioCtx;
+    function playEatSound(pitchScale = 1) {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(150 * pitchScale, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(400 * pitchScale, audioCtx.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    const player = {
+        x: 100,
+        y: 0,
+        baseWidth: 60,
+        baseHeight: 30,
+        width: 60,
+        height: 30,
+        scale: 1,
+        targetY: 0,
+        rotation: 0
+    };
+
+    let obstacles = [];
+    let collectibles = [];
+    let bubbles = [];
+    let corals = [];
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.y = canvas.height / 2;
+        player.targetY = player.y;
+        generateCorals();
+    }
+
+    function generateCorals() {
+        corals = [];
+        const count = Math.floor(canvas.width / 100);
+        for (let i = 0; i < count; i++) {
+            corals.push({
+                x: i * 120 + Math.random() * 50,
+                width: 30 + Math.random() * 40,
+                height: 60 + Math.random() * 120,
+                color: `hsl(${340 + Math.random() * 60}, 70%, 50%)`,
+                branches: Math.floor(Math.random() * 4) + 2
+            });
+        }
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    function handlePointer(e) {
+        if (!gameActive) return;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        player.targetY = clientY - player.height / 2;
+    }
+
+    canvas.addEventListener('mousemove', handlePointer);
+    canvas.addEventListener('touchstart', handlePointer);
+    canvas.addEventListener('touchmove', handlePointer);
+
+    function startGame() {
+        gameActive = true;
+        score = 0;
+        level = 1;
+        player.scale = 1;
+        updatePlayerSize();
+        scoreDisplay.innerText = '0';
+        levelDisplay.innerText = '1';
+        growthBar.style.width = '0%';
+        obstacles = [];
+        collectibles = [];
+        bubbles = [];
+        player.y = canvas.height / 2;
+        player.targetY = player.y;
+        menu.classList.add('hidden');
+        gameOverScreen.classList.add('hidden');
+        gameLoop();
+    }
+
+    function updatePlayerSize() {
+        player.width = player.baseWidth * player.scale;
+        player.height = player.baseHeight * player.scale;
+    }
+
+    function gameOver() {
+        gameActive = false;
+        cancelAnimationFrame(animationId);
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('sharkHighScore', highScore);
+            highScoreDisplay.innerText = highScore;
+        }
+        finalScore.innerText = score;
+        document.getElementById('growthStatus').innerText = `You grew to ${Math.round(player.scale * 100)}% of full size!`;
+        gameOverScreen.classList.remove('hidden');
+    }
+
+    function triggerChallenge() {
+        challengeMsg.style.opacity = '1';
+        setTimeout(() => challengeMsg.style.opacity = '0', 2000);
+    }
+
+    function spawnObjects() {
+        // Bubbles
+        if (Math.random() < 0.15) {
+            bubbles.push({
+                x: Math.random() * canvas.width,
+                y: canvas.height + 20,
+                size: Math.random() * 8 + 2,
+                speed: Math.random() * 3 + 1,
+                wobble: Math.random() * 2,
+                opacity: 0.2 + Math.random() * 0.4
+            });
+        }
+
+        // Bombs - spawn frequency increases with level
+        const bombChance = 0.015 + (level * 0.005);
+        if (Math.random() < bombChance) {
+            obstacles.push({
+                x: canvas.width + 50,
+                y: Math.random() * (canvas.height - 120) + 40,
+                speed: 3 + (level * 0.8),
+                radius: 18 + (Math.random() * 5)
+            });
+        }
+
+        // Fish
+        if (Math.random() < 0.04) {
+            const rand = Math.random();
+            let type = { color: '#ffffff', points: 1, size: 10 }; 
+            if (rand > 0.94) type = { color: '#f472b6', points: 5, size: 18 }; 
+            else if (rand > 0.8) type = { color: '#fbbf24', points: 3, size: 14 }; 
+
+            collectibles.push({
+                x: canvas.width + 50,
+                y: Math.random() * (canvas.height - 120) + 40,
+                ...type,
+                speed: 2 + Math.random() * 2,
+                offset: Math.random() * 100
+            });
+        }
+    }
+
+    function drawShark(x, y) {
+        ctx.save();
+        ctx.translate(x + (player.width/2), y + (player.height/2));
+        
+        const targetRot = (player.targetY - player.y) * 0.005;
+        player.rotation += (targetRot - player.rotation) * 0.1;
+        ctx.rotate(player.rotation);
+
+        const s = player.scale;
+
+        // Body
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 40 * s, 18 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Belly
+        ctx.fillStyle = '#f1f5f9';
+        ctx.beginPath();
+        ctx.ellipse(0, 5 * s, 30 * s, 10 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tail
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.moveTo(-35 * s, 0);
+        ctx.lineTo(-55 * s, -20 * s);
+        ctx.lineTo(-55 * s, 20 * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // Fin (top)
+        ctx.beginPath();
+        ctx.moveTo(-5 * s, -15 * s);
+        ctx.quadraticCurveTo(5 * s, -35 * s, 20 * s, -15 * s);
+        ctx.fill();
+
+        // Eye
+        ctx.fillStyle = 'black';
+        ctx.beginPath();
+        ctx.arc(25 * s, -5 * s, 3 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Gills
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 2 * s;
+        for(let i=0; i<3; i++) {
+            ctx.beginPath();
+            ctx.arc((5 - (i*6)) * s, 0, 10 * s, -0.4, 0.4);
+            ctx.stroke();
+        }
+
+        ctx.restore();
+    }
+
+    function drawBomb(o) {
+        const x = o.x;
+        const y = o.y;
+        
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(x, y, o.radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Spike studs
+        ctx.fillStyle = '#334155';
+        for(let i=0; i<8; i++) {
+            const a = (i/8) * Math.PI * 2 + (Date.now() / 1000);
+            ctx.beginPath();
+            ctx.arc(x + Math.cos(a)*o.radius, y + Math.sin(a)*o.radius, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // Core light
+        const flash = Math.sin(Date.now() / 100) > 0;
+        ctx.fillStyle = flash ? '#ef4444' : '#450a0a';
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    function update() {
+        const dy = player.targetY - player.y;
+        player.y += dy * 0.08;
+
+        if (player.y < 40) player.y = 40;
+        if (player.y > canvas.height - 80) player.y = canvas.height - 80;
+
+        bubbles.forEach((b, i) => {
+            b.y -= b.speed;
+            b.x += Math.sin(Date.now() / 1000 * b.wobble) * 1;
+            if (b.y < -50) bubbles.splice(i, 1);
+        });
+
+        obstacles.forEach((o, i) => {
+            o.x -= o.speed;
+            if (o.x < -100) obstacles.splice(i, 1);
+            
+            // Circular collision
+            const dist = Math.hypot((player.x + player.width/2) - o.x, (player.y + player.height/2) - o.y);
+            if (dist < (o.radius + player.height/2 - 5)) gameOver();
+        });
+
+        collectibles.forEach((c, i) => {
+            c.x -= c.speed;
+            if (c.x < -50) collectibles.splice(i, 1);
+            
+            const fishY = c.y + Math.sin((Date.now() + c.offset) / 200) * 10;
+            const dist = Math.hypot((player.x + player.width * 0.7) - c.x, (player.y + player.height/2) - fishY);
+            
+            if (dist < (player.height/2 + c.size)) {
+                score += c.points;
+                scoreDisplay.innerText = score;
+                
+                // Growth Logic
+                const pointsToNextLevel = 10;
+                const progress = (score % pointsToNextLevel) / pointsToNextLevel;
+                growthBar.style.width = (progress * 100) + '%';
+
+                // Check for Level Up / Challenge increase
+                const newLevel = Math.floor(score / pointsToNextLevel) + 1;
+                if (newLevel > level) {
+                    level = newLevel;
+                    levelDisplay.innerText = level;
+                    player.scale += 0.15; // Shark grows!
+                    if (player.scale > 3) player.scale = 3; // Cap size
+                    updatePlayerSize();
+                    triggerChallenge();
+                }
+
+                playEatSound(1 / player.scale); // Lower pitch as shark grows
+                collectibles.splice(i, 1);
+            }
+        });
+
+        spawnObjects();
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Corals
+        corals.forEach(c => {
+            ctx.fillStyle = c.color;
+            ctx.beginPath();
+            ctx.roundRect(c.x, canvas.height - c.height, c.width, c.height, [20, 20, 0, 0]);
+            ctx.fill();
+            for(let i=1; i<=c.branches; i++) {
+                ctx.beginPath();
+                ctx.arc(c.x + (c.width/2) + Math.sin(i)*10, canvas.height - c.height + (i*30), c.width * 0.7, 0, Math.PI*2);
+                ctx.fill();
+            }
+        });
+
+        // Bubbles
+        bubbles.forEach(b => {
+            ctx.fillStyle = `rgba(255, 255, 255, ${b.opacity})`;
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.size, 0, Math.PI * 2);
+            ctx.fill();
+        });
+
+        drawShark(player.x, player.y);
+        obstacles.forEach(o => drawBomb(o));
+        collectibles.forEach(c => drawFish(c));
+
+        // Floor
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(0, canvas.height - 30, canvas.width, 30);
+    }
+
+    // Reuse the drawFish helper from previous version
+    function drawFish(fish) {
+        const x = fish.x;
+        const y = fish.y + Math.sin((Date.now() + fish.offset) / 200) * 10;
+        ctx.fillStyle = fish.color;
+        ctx.beginPath();
+        ctx.ellipse(x, y, fish.size, fish.size * 0.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x - fish.size, y);
+        ctx.lineTo(x - fish.size - (fish.size*0.8), y - (fish.size*0.5));
+        ctx.lineTo(x - fish.size - (fish.size*0.8), y + (fish.size*0.5));
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'black';
+        ctx.beginPath();
+        ctx.arc(x + fish.size*0.5, y - 2, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    function gameLoop() {
+        if (!gameActive) return;
+        update();
+        draw();
+        animationId = requestAnimationFrame(gameLoop);
+    }
+</script>
+</body>
+</html>
